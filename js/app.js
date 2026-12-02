@@ -1154,24 +1154,19 @@ function renderMusic(){
       <div class="music-list" aria-label="Lista de canciones">${tracks.map((track, index) => `<article class="track-card">
         <div class="track-meta"><span class="track-number">${String(index + 1).padStart(2, "0")}</span><div class="track-info"><b>${escapeHTML(track.t)}</b><span>Teamo teamo teamo teamo teamo teamo</span></div></div>
         <div class="audio-player" data-title="${escapeHTML(track.t)}"><audio preload="metadata" src="${escapeHTML(track.f)}"></audio><div class="audio-controls"><button class="audio-toggle" type="button" aria-label="Reproducir ${escapeHTML(track.t)}">▶</button><input class="audio-progress" type="range" min="0" max="0" step="0.1" value="0" aria-label="Progreso de ${escapeHTML(track.t)}"><span class="audio-time" aria-live="off">0:00 / --:--</span></div><p class="audio-error" role="status" hidden></p></div>
-      </article>`).join("")}</div>
-    </div>
-  </section>`;
-  st.scrollTop = 0;
-  st.querySelector(".back-search").onclick = renderSearch;
-  setupSongPlayers();
-}
-
-function show(n){
+      </article>`).join("")}</div>function show(n){
+  const continuingLove = screen === "love";
   document.body.classList.remove("search-active");
   document.body.classList.remove("music-active");
   st.onclick = null;
   st.onkeydown = null;
   screen = "love";
-  stopSongPlayers();
-  clearInterval(fade);
-  bg.pause();
-  cur = null;
+  if(!continuingLove){
+    stopSongPlayers();
+    clearInterval(fade);
+    bg.pause();
+    cur = null;
+  }
   i = Math.max(0, Math.min(LOVE_PHOTOS.length - 1, n));
   setWallpaper(FONDO_HISTORIA);
   $("nav").hidden = false;
@@ -1242,3 +1237,10 @@ $("back").onclick = () => {
 };
 
 intro();
+
+  st.scrollTop = 0;
+  st.querySelector(".back-search").onclick = renderSearch;
+  setupSongPlayers();
+}
+
+
