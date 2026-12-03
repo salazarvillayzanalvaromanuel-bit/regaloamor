@@ -900,64 +900,200 @@ function renderDistance(){
       <h1 id="distance-title">Distancia</h1>
     </header>
     <div class="distance-map-card">
-      <svg class="distance-map" viewBox="0 0 900 390" role="img" aria-labelledby="distance-map-title distance-map-description">
-        <title id="distance-map-title">Conexión entre Jicamarca y Villa Rica</title>
-        <desc id="distance-map-description">Una ruta curva une Jicamarca, Lima, con Villa Rica, Pasco.</desc>
-        <defs>
-          <radialGradient id="distance-radar"><stop stop-color="#ff4f9a" stop-opacity=".2"/><stop offset="1" stop-color="#ff4f9a" stop-opacity="0"/></radialGradient>
-          <linearGradient id="distance-route-gradient"><stop stop-color="#ff9ec7"/><stop offset=".5" stop-color="#ff4f91"/><stop offset="1" stop-color="#d891ff"/></linearGradient>
-          <filter id="distance-glow"><feGaussianBlur stdDeviation="5" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-        </defs>
-        <circle cx="450" cy="195" r="180" fill="url(#distance-radar)"/>
-        <circle class="distance-orbit" cx="450" cy="195" r="125"/>
-        <circle class="distance-orbit distance-orbit-inner" cx="450" cy="195" r="75"/>
-        <path class="distance-route-glow" d="M140 250 C290 42 580 350 760 145"/>
-        <path class="distance-route" id="distance-route" d="M140 250 C290 42 580 350 760 145"/>
-        <text class="distance-traveler" aria-hidden="true">♥<animateMotion dur="4s" repeatCount="indefinite"><mpath href="#distance-route"/></animateMotion></text>
-        <g class="distance-point distance-point-home" transform="translate(140 250)">
-          <animateTransform attributeName="transform" type="translate" from="0 0" to="310 -55" dur="1s" begin="indefinite" additive="sum" fill="freeze"/>
-          <circle class="distance-point-halo" r="30"/>
-          <circle class="distance-point-core" r="9"/>
-          <text class="distance-map-label" x="0" y="52" text-anchor="start">Tú · Jicamarca, Lima</text>
-        </g>
-        <g class="distance-point distance-point-me" transform="translate(760 145)">
-          <animateTransform attributeName="transform" type="translate" from="0 0" to="-310 50" dur="1s" begin="indefinite" additive="sum" fill="freeze"/>
-          <circle class="distance-point-halo" r="30"/>
-          <circle class="distance-point-core" r="9"/>
-          <text class="distance-map-label" x="0" y="-35" text-anchor="end">Yo · Villa Rica, Pasco</text>
-        </g>
-        <g class="distance-united-heart" transform="translate(450 195)" aria-hidden="true">
-          <circle class="distance-heart-halo" r="38"/>
-          <g class="distance-heart-beating">
-            <text class="distance-heart-symbol" x="0" y="21" text-anchor="middle">♥</text>
-          </g>
-        </g>
-        <circle class="distance-flash" cx="450" cy="195" r="18" filter="url(#distance-glow)"/>
-      </svg>
+      <div id="distance-map" class="distance-map" role="region" aria-label="Mapa interactivo con la ruta de Lima a Villa Rica"></div>
     </div>
+    <p class="distance-route-status" aria-live="polite">Calculando la ruta por carretera…</p>
     <div class="distance-details">
       <article class="distance-stat"><span aria-hidden="true">✦</span><strong>Aprox. 375 km</strong><small>de distancia</small></article>
       <article class="distance-stat"><span aria-hidden="true">⌁</span><strong>A unas 8 horas</strong><small>de viaje</small></article>
       <p class="distance-message">Nos separan kilómetros y horas de viaje, pero pese a eso te siento cerca mio, en las noches te siento a mi lado, te siento en mi pecho, teamo.</p>
     </div>
-    <button type="button" class="distance-close-button" aria-pressed="false">Acortar distancia</button>
+    <p class="distance-reunion-message" aria-live="polite" hidden>Nos separan aprox. 375 km, pero pronto estaremos a metros, centímetros, milímetros... ¡hasta nos haremos uno muchas veces! 💖</p>
+    <button type="button" class="distance-close-button" aria-pressed="false" disabled>Calculando la ruta…</button>
   </section>`;
-  st.querySelector(".feature-back").onclick = renderSearch;
-  const map = st.querySelector(".distance-map");
+  const featureBack = st.querySelector(".feature-back");
+  const mapElement = st.querySelector("#distance-map");
+  const routeStatus = st.querySelector(".distance-route-status");
+  const reunionMessage = st.querySelector(".distance-reunion-message");
   const closeDistance = st.querySelector(".distance-close-button");
-  closeDistance.onclick = () => {
-    if(map.classList.contains("is-united")) return;
-    map.classList.add("is-united");
-    if(matchMedia("(prefers-reduced-motion: reduce)").matches){
-      map.querySelector(".distance-point-home").setAttribute("transform", "translate(450 195)");
-      map.querySelector(".distance-point-me").setAttribute("transform", "translate(450 195)");
-    } else {
-      map.querySelectorAll("animateTransform").forEach(animation => animation.beginElement());
+  const routeController = new AbortController();
+  let disposeMap = () => routeController.abort();
+  let routeUnavailable = false;
+  const places = [
+    {name:"Lima, Perú",lat:-12.0464,lon:-77.0428,kind:"home"},
+    {name:"La Oroya",lat:-11.521,lon:-75.905},
+    {name:"Tarma",lat:-11.419,lon:-75.689},
+    {name:"La Merced",lat:-11.056,lon:-75.330},
+    {name:"Villa Rica, Pasco",lat:-10.739,lon:-75.272,kind:"destination"}
+  ];
+
+  featureBack.onclick = () => {
+    disposeMap();
+    window.removeEventListener("pagehide", disposeMap);
+    renderSearch();
+  };
+
+  if(typeof L === "undefined"){
+    mapElement.textContent = "No se pudo cargar el mapa. Revisa tu conexión a internet.";
+    routeStatus.textContent = "El mapa no está disponible en este momento.";
+    closeDistance.textContent = "Mapa no disponible";
+    return;
+  }
+
+  const map = L.map(mapElement, {scrollWheelZoom:false});
+  let animationFrame = 0;
+  disposeMap = () => {
+    routeController.abort();
+    if(animationFrame) cancelAnimationFrame(animationFrame);
+    map.remove();
+  };
+  window.addEventListener("pagehide", disposeMap, {once:true});
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom:19,
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  const locationIcon = (label, kind) => L.divIcon({
+    className:"distance-location-marker",
+    html:`<span class="distance-pin distance-pin-${kind}"><span class="distance-pin-dot" aria-hidden="true"></span><span>${label}</span></span>`,
+    iconSize:[0,0],
+    iconAnchor:[0,0]
+  });
+  L.marker([places[0].lat,places[0].lon], {icon:locationIcon(places[0].name,"home")}).addTo(map);
+  const destination = places[places.length - 1];
+  L.marker([destination.lat,destination.lon], {icon:locationIcon(destination.name,"destination")}).addTo(map);
+
+  let routeCoordinates = null;
+  let isTraveling = false;
+
+  const loadRoute = async () => {
+    closeDistance.disabled = true;
+    closeDistance.textContent = "Calculando la ruta…";
+    routeStatus.textContent = "Trazando el camino por carretera hacia Villa Rica…";
+    const coordinates = places.map(place => `${place.lon},${place.lat}`).join(";");
+    const routeUrl = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`;
+
+    try {
+      const response = await fetch(routeUrl, {signal:routeController.signal});
+      if(!response.ok) throw new Error(`El servicio de rutas respondió ${response.status}.`);
+      const result = await response.json();
+      const route = result.routes && result.routes[0];
+      const geometry = route && route.geometry && route.geometry.coordinates;
+      if(result.code !== "Ok" || !Array.isArray(geometry) || geometry.length < 2){
+        throw new Error("El servicio no encontró una ruta por carretera.");
+      }
+
+      routeCoordinates = geometry.map(([lon,lat]) => [lat,lon]);
+      if(routeCoordinates.some(([lat,lon]) => !Number.isFinite(lat) || !Number.isFinite(lon))){
+        throw new Error("La ruta recibida contiene coordenadas inválidas.");
+      }
+
+      L.polyline(routeCoordinates, {color:"#7d315e",weight:10,opacity:.35,lineCap:"round",className:"distance-route-glow"}).addTo(map);
+      L.polyline(routeCoordinates, {color:"#e84f94",weight:4,opacity:.95,lineCap:"round",className:"distance-route-line"}).addTo(map);
+      places.slice(1,-1).forEach(place => {
+        L.circleMarker([place.lat,place.lon], {
+          radius:4,
+          color:"#fff",
+          weight:2,
+          fillColor:"#d7478b",
+          fillOpacity:1
+        }).addTo(map).bindTooltip(place.name, {
+          permanent:true,
+          direction:"top",
+          offset:[0,-7],
+          className:"distance-route-label"
+        });
+      });
+      map.fitBounds(L.latLngBounds(routeCoordinates), {
+        paddingTopLeft:[100,55],
+        paddingBottomRight:[100,55],
+        maxZoom:8
+      });
+      routeUnavailable = false;
+      routeStatus.textContent = "Este es tu camino...";
+      closeDistance.disabled = false;
+      closeDistance.textContent = "Que Lima venga a Villa Rica 💖";
+    } catch(error) {
+      if(error.name === "AbortError") return;
+      routeUnavailable = true;
+      console.error("No se pudo cargar la ruta de Lima a Villa Rica.", error);
+      routeStatus.textContent = "No se pudo cargar la ruta. Revisa tu conexión e inténtalo de nuevo.";
+      closeDistance.disabled = false;
+      closeDistance.textContent = "Reintentar ruta";
     }
+  };
+
+  const finishJourney = traveler => {
+    traveler.setLatLng(routeCoordinates[routeCoordinates.length - 1]);
+    routeStatus.textContent = "Hacia mí 💖";
+    reunionMessage.hidden = false;
     closeDistance.setAttribute("aria-pressed", "true");
     closeDistance.textContent = "Juntos, en el mismo lugar 💖";
     closeDistance.disabled = true;
+    isTraveling = false;
   };
+
+  const startJourney = () => {
+    if(isTraveling || !routeCoordinates) return;
+    if(routeUnavailable){
+      loadRoute();
+      return;
+    }
+
+    isTraveling = true;
+    closeDistance.disabled = true;
+    closeDistance.textContent = "En camino…";
+    const travelerIcon = L.divIcon({
+      className:"distance-traveler-marker",
+      html:'<span class="distance-traveler" aria-label="Viajando hacia Villa Rica">♥</span>',
+      iconSize:[34,34],
+      iconAnchor:[17,17]
+    });
+    const traveler = L.marker(routeCoordinates[0], {icon:travelerIcon,zIndexOffset:1000}).addTo(map);
+
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){
+      finishJourney(traveler);
+      return;
+    }
+
+    const segmentLengths = [];
+    let totalLength = 0;
+    for(let index = 0; index < routeCoordinates.length - 1; index++){
+      const segmentLength = L.latLng(routeCoordinates[index]).distanceTo(L.latLng(routeCoordinates[index + 1]));
+      segmentLengths.push(segmentLength);
+      totalLength += segmentLength;
+    }
+    const startTime = performance.now();
+    const duration = 7000;
+    const animate = now => {
+      const progress = Math.min((now - startTime) / duration, 1);
+      let remaining = totalLength * progress;
+      let segment = 0;
+      while(segment < segmentLengths.length - 1 && remaining > segmentLengths[segment]){
+        remaining -= segmentLengths[segment];
+        segment++;
+      }
+      const segmentLength = segmentLengths[segment];
+      const ratio = segmentLength ? remaining / segmentLength : 1;
+      const start = routeCoordinates[segment];
+      const end = routeCoordinates[segment + 1];
+      traveler.setLatLng([
+        start[0] + (end[0] - start[0]) * ratio,
+        start[1] + (end[1] - start[1]) * ratio
+      ]);
+      if(progress < 1){
+        animationFrame = requestAnimationFrame(animate);
+      } else {
+        finishJourney(traveler);
+      }
+    };
+    animationFrame = requestAnimationFrame(animate);
+  };
+
+  closeDistance.onclick = startJourney;
+  map.setView([-11.3,-76.3],6);
+  map.whenReady(() => map.invalidateSize());
+  loadRoute();
 }
 
 function renderReasons(){
